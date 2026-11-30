@@ -1,77 +1,64 @@
-# Отчёт по лабораторной работе №1
+# Country Stats
 
-## Тема
-
-Разработка кроссплатформенного приложения Country Stats на Kotlin Multiplatform с использованием Compose Multiplatform и Navigation 3.
+Кроссплатформенное приложение-каталог стран с основной экономической и демографической статистикой на Kotlin Multiplatform (Compose Multiplatform + Navigation 3 + Ktor).
 
 ## Предметная область
 
-Приложение представляет собой каталог стран с основной статистикой. Для каждой страны отображаются:
+Приложение загружает актуальные данные о странах из **World Bank API** (базовый год показателей — `2025` с автоматическим фоллбэком на последние доступные данные `mrv=1`). Для каждой страны отображаются:
 
-- название, код, столица, регион;
-- население, городское и сельское население (в процентах);
-- ВВП.
+- название, ISO-код, столица, регион;
+- население и ВВП (в общем списке отображаются страны, для которых доступны оба показателя);
+- доля городского и сельского населения в процентах (столбчатая диаграмма на экране детализации, если данные присутствуют в API);
+- список стран-соседей по региону.
 
-Список стран можно фильтровать по названию. При выборе страны открывается детальный экран с полной информацией и списком стран-соседей по региону. Данные на текущий момент берутся из моков (`CountryMocks`) — 20 стран, покрывающих разные регионы.
+Список стран поддерживает настоящую постраничную пагинацию (`per_page = 15`), живой поиск через API с debounce и переход на экран детализации.
 
 ## Архитектура
 
-Проект разделён на три слоя:
+Проект разделён на слои в соответствии с принципами Clean Architecture, UDF / MVI и Single Source of Truth (SSOT):
+
+### `core/`
+- `SuspendRunCatching` — обёртка над `suspend`-вызовами, перевыбрасывающая `CancellationException` для корректной работы Structured Concurrency.
 
 ### `data/`
-
-- `Country` — модель данных.
-- `CountryMocks` — список моковых стран.
-- `CountryRepositoryImpl` — реализация репозитория.
+- `network/`:
+  - `HttpClientFactory` (`createHttpClient`) — настройка Ktor `HttpClient` с `ContentNegotiation`, `HttpTimeout` и `Logging` (`Logger.SIMPLE`, `LogLevel.INFO`).
+  - `WorldBankApi` — сетевые запросы к World Bank API (`fetchCountriesPage`, `fetchCountry`, `fetchCountryIndicator`, `fetchIndicatorPage`), возвращающие `Result<T>`.
+  - `WorldBankIndicators` — коды индикаторов (`SP.POP.TOTL`, `NY.GDP.MKTP.CD`, `SP.URB.TOTL.IN.ZS`, `SP.RUR.TOTL.ZS`) и целевой год (`2025`).
+  - `dto/` — DTO-модели и мапперы (`CountryDto`, `IndicatorRowDto`).
+- `NetworkCountryRepositoryImpl` — удалённый репозиторий: постраничная загрузка, фильтрация агрегатов, параллельная загрузка индикаторов и поиск через API.
+- `InMemoryCountryRepository` — реактивный кэш в памяти (`MutableStateFlow<List<Country>>`), выступающий единым источником правды.
 
 ### `domain/`
-
-- `CountryRepository` — интерфейс репозитория и extension-функции (`getCountries(filter)`, `getNeighbours`, `filterByName`).
-- `Screen` — sealed-интерфейс для навигации.
-- UI-модели состояний и интентов: `CountryListState`, `CountryDetailedState`, `CountryListIntent`.
+- `model/` — доменные модели (`Country`, `LoadStatus`).
+- `repository/` — интерфейсы `CountryRepository`, `CountryLocalRepository`, исключение `CountryNotFound` и функции фильтрации/поиска соседей (`filterByName`, `findNeighbours`).
+- `LoadCountryUseCase` — управление номером текущей страницы и безопасный инкремент только при успешной загрузке.
+- `GetCountryInteractor` — координация кэша и сети, защита от повторных вызовов пагинации через `Mutex`, поиск и догрузка деталей страны.
 
 ### `ui/`
-
-- `screen/` — экраны (`CountryListScreen`, `CountryDetailScreen`).
-- `components/` — переиспользуемые компоненты (`CountryCard`, `CountryList`, `CountryDetailed`, `StatBlock`, `UrbGraphic`, `Bar`, `CardNum`, `CardStat`, `CardSurface`).
-- `viewmodel/` — `CountryListViewModel`, `CountryDetailedViewModel`.
-- `model/` — UI-модели (`CountryCardUI`), локализация (`AppLanguage`, `AppLocaleKey`).
+- `screen/` — экраны `CountryListScreen` и `CountryDetailScreen`.
+- `components/` — переиспользуемые UI-компоненты (`CountryCard`, `CountryList`, `CountryDetailed`, `StatBlock`, `UrbGraphic`, `Bar`, `FullScreenLoading`, `FullScreenError`, `LoadingMoreIndicator`, `LoadingMoreError` и др.).
+- `list/` — MVI для списка (`CountryListViewModel`, `CountryListState`, `CountryListIntent`).
+- `detail/` — MVI для детализации (`CountryDetailedViewModel`, `CountryDetailedState`, `CountryDetailIntent`).
+- `model/` — UI-модели (`CountryCardUI`), маппинг ошибок (`ErrorMapper`) и локализация (`AppLanguage`, `AppLocaleKey`).
+- `navigation/` — `AppNavDisplay`, `AppViewModel`, `Screen`.
 - `AppScaffold`, `AppTheme`.
 
-Навигация вынесена в `navigation/` (`AppNavDisplay`, `AppViewModel`).
+## Поток данных и навигация
 
-## Как устроен поток данных
+- **Single Source of Truth:** `CountryListViewModel` объединяет реактивный поток из локального кэша (`GetCountryInteractor.countryList`), поисковый запрос (`query` / `appliedQuery` с debounce 400 мс) и статус загрузки (`LoadStatus`).
+- **Навигация (Navigation 3):** в `NavDisplay` подключены декораторы `rememberSaveableStateHolderNavEntryDecorator()` и `rememberViewModelStoreNavEntryDecorator()`.
+- **Изоляция ViewModel:**
+  - `CountryListViewModel` привязан к записи `Screen.List`.
+  - `CountryDetailedViewModel` создаётся внутри `entry<Screen.Detail>` с ключом `key = key.id`, автоматически запускает загрузку в `init` и очищается при уходе с экрана (вместе с отменой активных сетевых запросов в `viewModelScope`).
 
-Экраны не знают про ViewModel и репозиторий. Они принимают только состояние и колбэки:
+## Реализованная функциональность
 
-```kotlin
-CountryListScreen(
-    state = state,
-    onQueryChange = {...},
-    onCountryClick = {...},
-)
-```
+1. **Список стран с реальной пагинацией.** `LazyColumn` со стабильными ключами `key = { it.id }` и автодогрузкой следующей страницы через `derivedStateOf` при приближении к концу списка (`lastVisibleIndex >= items.size - 3`). В футер встроены индикатор загрузки и кнопка повтора при ошибке.
+2. **Поиск через API.** Поле `OutlinedTextField` сохраняет фокус во время сетевого поиска: индикатор загрузки отображается локально в области списка (`LinearProgressIndicator` / `CircularProgressIndicator`), а найденные страны кэшируются.
+3. **Детальный экран.** Отображает характеристики страны, столбчатую диаграмму урбанизации (при наличии данных) и список соседей по региону. Клик по соседу открывает новый экран детализации в back stack.
+4. **Локализация и тема.** Переключение RU/EN (`composeResources/values/strings.xml` и `values-en/strings.xml`) без хардкода строк в UI, а также переключение светлой и тёмной темы в верхней панели.
 
-ViewModel хранит `MutableStateFlow` состояния, обрабатывает интенты и обновляет состояние. Связка происходит в `AppNavDisplay`:
-
-- `CountryListViewModel` создаётся один раз на всё приложение и живёт, пока живёт экран.
-- `CountryDetailedViewModel` создаётся внутри `entry<Screen.Detail>` с ключом `"country-detail-${key.id}"`, чтобы у каждой страны была своя ViewModel.
-
-Анимации переходов настраиваются через `transitionSpec` (вперёд — экран выезжает справа) и `popTransitionSpec` (назад — экран выезжает слева, что даёт ощущение возврата).
-
-## Что реализовано
-
-1. **Список стран с поиском.** Экран `CountryListScreen` содержит поле поиска (`OutlinedTextField`), связанное с `state.query`. Фильтрация выполняется в `CountryListViewModel.search()` через `repository.getCountries(filter)`.
-   ![Список стран с поиском](report_img/pic1.png)
-   ![Работа поиска](report_img/pic3.png)
-2. **Заглушка «Ничего не найдено».** В компоненте `CountryList` при пустом списке показывается текст из ресурса `no_results` — «Не найдено :(» / «Not found :(».
-   ![Заглушка](report_img/pic2.png)
-3. **Детальный экран.** Показывает название, код, столицу, регион, население, ВВП, городское/сельское население в виде столбчатой диаграммы и список соседей по региону. Клик по соседу добавляет новую страну в back stack.
-   ![Детальный экран](report_img/pic4.png)
-4. **Навигация.** `AppViewModel` хранит back stack. Верхняя панель показывает кнопку «назад», когда стек больше одного элемента.
-5. **Локализация.** Переключение RU/EN через `AppLanguage` и `AppLocaleKey`. Строки хранятся в `composeResources/values/strings.xml` и `values-en/strings.xml`.
-6. **Тёмная тема.** Переключение через иконку в верхней панели. Цветовые схемы определены в `AppTheme`.
-   ![Темная тема](report_img/pic5.png)
 ## Команды запуска
 
 ```bash
