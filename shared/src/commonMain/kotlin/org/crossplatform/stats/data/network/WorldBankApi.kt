@@ -61,6 +61,29 @@ class WorldBankApi(private val client: HttpClient) {
         }
     }
 
+    suspend fun fetchBatchIndicator(
+        countryCodes: List<String>,
+        indicatorCode: String,
+    ): Result<Map<String, Double>> = suspendRunCatching {
+        if (countryCodes.isEmpty()) return@suspendRunCatching emptyMap()
+        val joined = countryCodes.joinToString(";") { it.trim().uppercase() }
+        val text = client.get("country/$joined/indicator/$indicatorCode") {
+            parameter("format", "json")
+            parameter("mrnev", 1)
+            parameter("per_page", countryCodes.size.coerceAtLeast(50))
+        }.bodyAsText()
+        val parsed = parsePaginated(text) { json.decodeFromJsonElement(IndicatorRowDto.serializer(), it) }
+        buildMap {
+            for (row in parsed.items) {
+                val code = row.countryIso3Code?.trim()?.uppercase() ?: continue
+                val value = row.value ?: continue
+                if (!containsKey(code)) {
+                    put(code, value)
+                }
+            }
+        }
+    }
+
     suspend fun fetchIndicatorPage(
         indicatorCode: String,
         page: Int = 1,

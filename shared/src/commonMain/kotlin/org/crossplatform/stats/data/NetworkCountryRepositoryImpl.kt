@@ -1,7 +1,6 @@
 package org.crossplatform.stats.data
 
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -33,12 +32,35 @@ class NetworkCountryRepositoryImpl(
         val validDtos = pageResult.items.filter {
             !it.isAggregate && it.name.isNotBlank() && it.id.isNotBlank()
         }
+        if (validDtos.isEmpty()) return@flow
+
+        val codes = validDtos.map { it.id.trim().uppercase() }
+        val (popMap, gdpMap) = coroutineScope {
+            val popAsync = async { api.fetchBatchIndicator(codes, WorldBankIndicators.population) }
+            val gdpAsync = async { api.fetchBatchIndicator(codes, WorldBankIndicators.gdp) }
+            popAsync.await() to gdpAsync.await()
+        }
+
+        val popError = popMap.exceptionOrNull()
+        val gdpError = gdpMap.exceptionOrNull()
+        if (popError != null) {
+            emit(Result.failure(popError))
+            return@flow
+        }
+        if (gdpError != null) {
+            emit(Result.failure(gdpError))
+            return@flow
+        }
+
+        val populations = popMap.getOrDefault(emptyMap())
+        val gdps = gdpMap.getOrDefault(emptyMap())
 
         validDtos.forEach { dto ->
-            val summaryResult = fetchCountrySummary(dto)
-            val country = summaryResult.getOrNull()
-            if (country != null && country.popularity > 0 && country.GDP > 0) {
-                emit(Result.success(country))
+            val key = dto.id.trim().uppercase()
+            val pop = populations[key]?.toInt() ?: 0
+            val gdp = gdps[key]?.toLong() ?: 0L
+            if (pop > 0 && gdp > 0) {
+                emit(Result.success(dto.toModel(popularity = pop, gdp = gdp)))
             }
         }
     }
@@ -83,33 +105,27 @@ class NetworkCountryRepositoryImpl(
                 )
             }.take(10)
 
-            matches.map { dto ->
-                async {
-                    fetchCountrySummary(dto).getOrNull()
-                }
-            }.awaitAll()
-                .filterNotNull()
-                .filter { it.popularity > 0 && it.GDP > 0 }
-        }
-    }
+            if (matches.isEmpty()) return@coroutineScope emptyList()
 
-    private suspend fun fetchCountrySummary(dto: CountryDto): Result<Country> = suspendRunCatching {
-        coroutineScope {
-            val popAsync = async {
-                api.fetchCountryIndicator(dto.id, WorldBankIndicators.population, WorldBankIndicators.year).getOrNull()
+            val codes = matches.map { it.id.trim().uppercase() }
+            val popAsync = async { api.fetchBatchIndicator(codes, WorldBankIndicators.population) }
+            val gdpAsync = async { api.fetchBatchIndicator(codes, WorldBankIndicators.gdp) }
+
+            val populations = popAsync.await().getOrThrow()
+            val gdps = gdpAsync.await().getOrThrow()
+
+            matches.mapNotNull { dto ->
+                val key = dto.id.trim().uppercase()
+                val pop = populations[key]?.toInt() ?: 0
+                val gdp = gdps[key]?.toLong() ?: 0L
+                if (pop > 0 && gdp > 0) dto.toModel(popularity = pop, gdp = gdp) else null
             }
-            val gdpAsync = async {
-                api.fetchCountryIndicator(dto.id, WorldBankIndicators.gdp, WorldBankIndicators.year).getOrNull()
-            }
-            val pop = popAsync.await()?.toInt() ?: 0
-            val gdp = gdpAsync.await()?.toLong() ?: 0L
-            dto.toModel(popularity = pop, gdp = gdp)
         }
     }
 
     private suspend fun getOrFetchAllCountryMeta(): List<CountryDto> = metaMutex.withLock {
         cachedMeta?.let { return it }
-        val result = api.fetchCountriesPage(page = 1, perPage = 300).getOrNull()?.items.orEmpty()
+        val result = api.fetchCountriesPage(page = 1, perPage = 300).getOrThrow().items
         cachedMeta = result
         result
     }

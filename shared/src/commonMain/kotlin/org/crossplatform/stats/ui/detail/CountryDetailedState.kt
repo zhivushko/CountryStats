@@ -13,5 +13,7 @@ sealed interface CountryDetailedState {
     data class Success(
         val country: Country,
         val neighbours: List<CountryCardUI>,
+        val isFromCache: Boolean = false,
+        val isFavorite: Boolean = false,
     ) : CountryDetailedState
 }

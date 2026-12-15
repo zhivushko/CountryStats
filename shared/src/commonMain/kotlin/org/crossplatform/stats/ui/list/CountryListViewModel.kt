@@ -41,12 +41,17 @@ class CountryListViewModel(
         query,
         appliedQuery,
         getCountryInteractor.status,
-    ) { countries, query, appliedQuery, status ->
+        getCountryInteractor.isFromCache,
+    ) { countries, query, appliedQuery, status, isFromCache ->
         if (countries.isEmpty() && query.isBlank()) {
             when (status) {
                 LoadStatus.Loading -> CountryListState.Loading
                 is LoadStatus.Failed -> CountryListState.Error(status.cause.toErrorMessageRes())
-                LoadStatus.Loaded -> CountryListState.Success(query = query, items = emptyList())
+                LoadStatus.Loaded -> CountryListState.Success(
+                    query = query,
+                    items = emptyList(),
+                    isFromCache = isFromCache,
+                )
             }
         } else {
             val isSearching = query.isNotBlank() && (status is LoadStatus.Loading || query != appliedQuery)
@@ -57,6 +62,7 @@ class CountryListViewModel(
                 isSearching = isSearching,
                 isLoadingMore = query.isBlank() && status is LoadStatus.Loading,
                 loadMoreFailed = status is LoadStatus.Failed,
+                isFromCache = isFromCache,
             )
         }
     }.stateIn(viewModelScope, SharingStarted.Lazily, CountryListState.Loading)
@@ -81,7 +87,7 @@ class CountryListViewModel(
     fun onIntent(intent: CountryListIntent) {
         when (intent) {
             is CountryListIntent.CardClicked ->
-                navigator.addToBackStack(Screen.Detail(intent.id))
+                navigator.openFromList(Screen.Detail(intent.id))
 
             is CountryListIntent.QueryChanged ->
                 query.value = intent.value
@@ -99,6 +105,9 @@ class CountryListViewModel(
                     loadNextPage()
                 }
             }
+
+            CountryListIntent.FavoritesClicked ->
+                navigator.openFromList(Screen.Favorites)
         }
     }
 }

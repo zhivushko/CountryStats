@@ -11,5 +11,7 @@ interface CountryLocalRepository : CountryRepository {
 
     suspend fun upsert(country: Country)
 
+    suspend fun upsertAll(countries: List<Country>)
+
     suspend fun clear()
 }
