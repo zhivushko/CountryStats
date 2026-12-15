@@ -12,6 +12,7 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 
 fun createHttpClient(): HttpClient = HttpClient {
+    expectSuccess = true
     defaultRequest {
         url("https://api.worldbank.org/v2/")
     }

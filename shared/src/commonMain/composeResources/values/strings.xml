@@ -23,4 +23,15 @@
     <string name="list_loading_next">Загружается следующая страница...</string>
     <string name="list_load_more_failed">Не удалось загрузить следующую страницу</string>
     <string name="label_with_colon">%1$s:</string>
+    <string name="cached_data_notice">Показаны сохранённые данные</string>
+    <string name="favorites_title">Избранное</string>
+    <string name="favorites_empty">В избранном пока нет стран</string>
+    <string name="add_to_favorites">Добавить в избранное</string>
+    <string name="remove_from_favorites">Убрать из избранного</string>
+    <string name="export_favorites">Экспортировать</string>
+    <string name="export_downloaded">Файл скачан: %1$s</string>
+    <string name="export_saved">Сохранено в: %1$s</string>
+    <string name="export_unsupported">Экспорт не поддерживается на этой платформе</string>
+    <string name="export_error">Ошибка экспорта: %1$s</string>
+    <string name="select_country_hint">Выберите страну из списка</string>
 </resources>

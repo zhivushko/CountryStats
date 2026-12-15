@@ -14,6 +14,7 @@ sealed interface CountryListState {
         val isSearching: Boolean = false,
         val isLoadingMore: Boolean = false,
         val loadMoreFailed: Boolean = false,
+        val isFromCache: Boolean = false,
         val hasMore: Boolean = true,
     ) : CountryListState
 }
