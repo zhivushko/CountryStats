@@ -64,6 +64,7 @@ kotlin {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.compose.uiTooling)
             implementation(libs.androidx.appcompat)
+            implementation(libs.androidx.core.ktx)
             implementation(libs.ktor.client.okhttp)
         }
         iosMain.dependencies {
